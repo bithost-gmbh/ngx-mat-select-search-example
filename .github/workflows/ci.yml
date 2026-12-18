@@ -59,19 +59,7 @@ jobs:
           rm -rf pages-site
           mkdir -p pages-site/master
           cp -r dist/browser/. pages-site/master/
-          cat > pages-site/index.html <<'EOF'
-          <!doctype html>
-          <html lang="en">
-          <head>
-            <meta charset="utf-8">
-            <meta http-equiv="refresh" content="0; url=./master/">
-            <title>ngx-mat-select-search-example</title>
-          </head>
-          <body>
-            <p>Redirecting to <a href="./master/">/master/</a>...</p>
-          </body>
-          </html>
-          EOF
+          cp .github/pages/index.html pages-site/index.html
 
       - name: Upload GitHub Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'

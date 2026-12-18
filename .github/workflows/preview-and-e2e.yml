@@ -114,19 +114,7 @@ jobs:
                 buildStamp: process.env.BUILD_STAMP,
               }) + '\n');
             "
-            cat > pages-site/index.html <<EOF
-          <!doctype html>
-          <html lang="en">
-          <head>
-            <meta charset="utf-8">
-            <meta http-equiv="refresh" content="0; url=./master/">
-            <title>ngx-mat-select-search-example</title>
-          </head>
-          <body>
-            <p>Redirecting to <a href="./master/">/master/</a> (<a href="./${SUBPATH}/">/${SUBPATH}/</a> preview is also live).</p>
-          </body>
-          </html>
-          EOF
+            sed "s/__SUBPATH__/${SUBPATH}/g" .github/pages/preview-index.html > pages-site/index.html
             echo "build_stamp=$BUILD_STAMP" >> "$GITHUB_OUTPUT"
           else
             npm run build
