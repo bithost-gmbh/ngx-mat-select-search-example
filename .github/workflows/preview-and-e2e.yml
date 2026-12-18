@@ -1,0 +1,187 @@
+name: Preview & E2E (Candidate Library)
+
+on:
+  workflow_dispatch:
+    inputs:
+      lib_ref:
+        description: "Git ref (branch, tag, or SHA) of bithost-gmbh/ngx-mat-select-search to pack and test"
+        required: true
+        default: "master"
+        type: string
+      expected_version:
+        description: "Optional expected ngx-mat-select-search version string to assert in the deployed UI"
+        required: false
+        default: ""
+        type: string
+      deploy_pages:
+        description: "Deploy the preview build to GitHub Pages and run Playwright E2E against the live URL"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-preview
+  cancel-in-progress: false
+
+jobs:
+  build-candidate:
+    name: Pack Candidate Library & Build Example Preview
+    runs-on: ubuntu-latest
+    outputs:
+      expected_version: ${{ steps.pack-lib.outputs.version }}
+      build_stamp: ${{ steps.stamp.outputs.build_stamp }}
+    steps:
+      - name: Checkout example repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: example
+
+      - name: Checkout ngx-mat-select-search at ${{ inputs.lib_ref }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bithost-gmbh/ngx-mat-select-search
+          ref: ${{ inputs.lib_ref }}
+          path: lib
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+
+      - name: Build and pack candidate library tarball
+        id: pack-lib
+        working-directory: lib
+        env:
+          INPUT_EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          npm ci
+          npm run build-lib
+          mkdir -p "$GITHUB_WORKSPACE/candidate-pkg"
+          (cd dist-lib && npm pack --pack-destination "$GITHUB_WORKSPACE/candidate-pkg")
+          VERSION="$INPUT_EXPECTED_VERSION"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(node -p "require('./dist-lib/package.json').version")"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install candidate tarball into example app and build
+        id: stamp
+        working-directory: example
+        env:
+          INPUT_LIB_REF: ${{ inputs.lib_ref }}
+          INPUT_DEPLOY_PAGES: ${{ inputs.deploy_pages }}
+          PACK_VERSION: ${{ steps.pack-lib.outputs.version }}
+        run: |
+          npm ci
+          TGZ="$(ls "$GITHUB_WORKSPACE"/candidate-pkg/*.tgz | head -n 1)"
+          npm install --no-save "$TGZ"
+          if [ "$INPUT_DEPLOY_PAGES" = "true" ]; then
+            npm run build.ci
+          else
+            npm run build
+          fi
+          BUILD_STAMP="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          BUILD_STAMP="$BUILD_STAMP" node -e "
+            const fs = require('node:fs');
+            fs.writeFileSync('dist/browser/build-info.json', JSON.stringify({
+              libRef: process.env.INPUT_LIB_REF,
+              version: process.env.PACK_VERSION,
+              buildStamp: process.env.BUILD_STAMP,
+            }) + '\n');
+          "
+          echo "build_stamp=$BUILD_STAMP" >> "$GITHUB_OUTPUT"
+
+      - name: Upload GitHub Pages preview artifact
+        if: inputs.deploy_pages
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: example/dist/browser
+
+      - name: Run local Playwright E2E (when deploy_pages is false)
+        if: "!inputs.deploy_pages"
+        working-directory: example
+        env:
+          E2E_SERVE_DIST: "1"
+          EXPECTED_LIB_VERSION: ${{ steps.pack-lib.outputs.version }}
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+
+  deploy-preview:
+    name: Deploy Preview to GitHub Pages
+    if: inputs.deploy_pages
+    needs: build-candidate
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  e2e-live-preview:
+    name: Run Playwright E2E Against Live Preview URL
+    if: inputs.deploy_pages
+    needs: [build-candidate, deploy-preview]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout example repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Wait for live GitHub Pages deployment to serve this build
+        env:
+          PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
+          EXPECTED_STAMP: ${{ needs.build-candidate.outputs.build_stamp }}
+        run: |
+          BASE="${PAGE_URL%/}"
+          INFO_URL="${BASE}/build-info.json"
+          echo "Waiting for $INFO_URL to report buildStamp=$EXPECTED_STAMP"
+          for i in $(seq 1 30); do
+            BODY="$(curl -fsSL -H 'Cache-Control: no-cache' "${INFO_URL}?t=$(date +%s)" 2>/dev/null || true)"
+            STAMP="$(echo "$BODY" | jq -r '.buildStamp // empty' 2>/dev/null || true)"
+            echo "Attempt $i: buildStamp='$STAMP'"
+            if [ "$STAMP" = "$EXPECTED_STAMP" ]; then
+              echo "Live preview is serving the new build!"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Live preview did not serve buildStamp=$EXPECTED_STAMP in time"
+          exit 1
+
+      - name: Install dependencies & Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E against live deployed preview
+        env:
+          BASE_URL: ${{ needs.deploy-preview.outputs.page_url }}
+          EXPECTED_LIB_VERSION: ${{ needs.build-candidate.outputs.expected_version }}
+        run: npm run e2e
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-live-preview
+          path: playwright-report
+          retention-days: 7

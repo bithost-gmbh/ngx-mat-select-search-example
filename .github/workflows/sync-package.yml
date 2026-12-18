@@ -1,0 +1,72 @@
+name: Sync ngx-mat-select-search Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published ngx-mat-select-search version on npm (e.g. 10.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-package:
+    name: Update ngx-mat-select-search to ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Wait for ngx-mat-select-search@${{ inputs.version }} on npm
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+        run: |
+          for i in $(seq 1 24); do
+            if npm view "ngx-mat-select-search@${TARGET_VERSION}" version >/dev/null 2>&1; then
+              echo "Found ngx-mat-select-search@${TARGET_VERSION} on npm!"
+              exit 0
+            fi
+            echo "Attempt $i: waiting for npm registry propagation..."
+            sleep 5
+          done
+          echo "::error::ngx-mat-select-search@${TARGET_VERSION} did not appear on npm in time"
+          exit 1
+
+      - name: Install updated ngx-mat-select-search version
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+        run: |
+          npm ci
+          npm install "ngx-mat-select-search@^${TARGET_VERSION}"
+
+      - name: Build and run Playwright E2E
+        env:
+          E2E_SERVE_DIST: "1"
+          EXPECTED_LIB_VERSION: ${{ inputs.version }}
+        run: |
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run e2e
+
+      - name: Open Pull Request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          branch: chore/update-ngx-mat-select-search-${{ inputs.version }}
+          title: "chore(deps): update ngx-mat-select-search to ${{ inputs.version }}"
+          commit-message: "chore(deps): update ngx-mat-select-search to ${{ inputs.version }}"
+          body: |
+            Automated update after publishing `ngx-mat-select-search@${{ inputs.version }}` to npm.
+
+            - Updated `ngx-mat-select-search` to `^${{ inputs.version }}`
+            - Verified production build and Playwright E2E tests pass
+            - Merging this PR also updates the live StackBlitz demo
+          delete-branch: true
