@@ -5,12 +5,19 @@
 # Security & job-isolation model:
 # - Runs only on maintainer / EXAMPLE_REPO_TOKEN `workflow_dispatch`.
 # - `pack-library` builds the candidate `lib_ref` (which may be an external PR)
-#   in an isolated VM with `contents: read` and ZERO secrets, uploading ONLY the
-#   packed `.tgz` tarball.
-# - `build-preview` runs on a fresh VM, builds `/master/` FIRST, verifies the
-#   `.tgz` via `.github/scripts/verify-tarball-safe.mjs` (package name, semver,
-#   no install lifecycle scripts), and installs with `--ignore-scripts`.
-# - `deploy-preview` executes zero repository code.
+#   in an isolated VM with `contents: read`, ZERO secrets, and no cache, verifies
+#   `HEAD == expected_sha` (when provided) BEFORE `npm ci` to block TOCTOU
+#   force-push attacks, and uploads ONLY the packed `.tgz` tarball.
+# - `build-candidate-preview` runs on a separate isolated VM (no `master` cache,
+#   no `/master/` site present), strictly validates the `.tgz` via
+#   `verify-tarball-safe.mjs` (regular files only, allowlisted library paths,
+#   `tslib`-only runtime dependency, zero `scripts`/`bin`), installs with
+#   `--ignore-scripts`, and uploads ONLY static `dist/browser` files.
+# - `assemble-preview-pages` runs on a clean trusted VM, builds `/master/`
+#   purely from `master` (never installing the candidate tarball), rejects
+#   symlinks in `candidate-example-dist`, and uploads the combined Pages artifact.
+# - `deploy-preview` executes zero repository code and shares the `pages-deploy`
+#   concurrency lock with `ci.yml`.
 name: Preview & E2E (Candidate Library)
 
 on:
@@ -20,6 +27,11 @@ on:
         description: "Git ref (branch, tag, or SHA) of bithost-gmbh/ngx-mat-select-search to pack and test"
         required: true
         default: "master"
+        type: string
+      expected_sha:
+        description: "Optional 40-char commit SHA of lib_ref to assert before running npm ci (TOCTOU guard)"
+        required: false
+        default: ""
         type: string
       expected_version:
         description: "Optional expected ngx-mat-select-search version string to assert in the deployed UI"
@@ -46,7 +58,8 @@ concurrency:
 
 jobs:
   # 1. Isolated untrusted VM: checks out ONLY ngx-mat-select-search at `lib_ref`,
-  #    builds and packs the candidate .tgz, and uploads solely the tarball.
+  #    asserts `HEAD == expected_sha` (if provided) before `npm ci`, builds and
+  #    packs the candidate .tgz, and uploads solely the tarball.
   pack-library:
     name: Pack Candidate Library Tarball
     runs-on: ubuntu-latest
@@ -60,6 +73,22 @@ jobs:
           ref: ${{ inputs.lib_ref }}
           path: lib
           persist-credentials: false
+
+      - name: Verify checked-out commit matches expected SHA
+        if: inputs.expected_sha != ''
+        working-directory: lib
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid EXPECTED_SHA '${EXPECTED_SHA}'"
+            exit 1
+          fi
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "${ACTUAL_SHA,,}" != "${EXPECTED_SHA,,}" ]; then
+            echo "::error::Candidate ref changed before build (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -81,11 +110,11 @@ jobs:
           path: candidate-pkg/*.tgz
           retention-days: 1
 
-  # 2. Clean VM: builds stable `/master/` first, verifies the candidate tarball
-  #    has no install lifecycle scripts, installs it with `--ignore-scripts`,
-  #    and builds `/<subpath>/` into an atomic GitHub Pages artifact.
-  build-preview:
-    name: Build /master/ & Candidate Preview
+  # 2. Isolated VM (no `master` cache, no `/master/` directory present): validates
+  #    the candidate .tgz (`tslib`-only dep, zero scripts/symlinks), installs with
+  #    `--ignore-scripts`, and builds ONLY `/<subpath>/`.
+  build-candidate-preview:
+    name: Build Candidate Example Preview
     needs: pack-library
     runs-on: ubuntu-latest
     permissions:
@@ -106,13 +135,14 @@ jobs:
           name: candidate-library-tgz
           path: candidate-pkg
 
+      # Deliberately omits `cache: npm` so untrusted candidate builds never write
+      # into the `refs/heads/master` Actions cache scope.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
-          cache: npm
 
-      - name: Verify tarball and build /master/ + candidate preview
+      - name: Verify tarball and build candidate preview
         id: build
         env:
           TGZ_DIR: ${{ github.workspace }}/candidate-pkg
@@ -122,11 +152,13 @@ jobs:
           INPUT_DEPLOY_PAGES: ${{ inputs.deploy_pages }}
         run: bash .github/scripts/build-preview-site.sh
 
-      - name: Upload GitHub Pages preview artifact
+      - name: Upload candidate preview static bundle
         if: inputs.deploy_pages
-        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: pages-site
+          name: candidate-example-dist
+          path: dist/browser
+          retention-days: 1
 
       - name: Run local Playwright E2E (when deploy_pages is false)
         if: "!inputs.deploy_pages"
@@ -137,18 +169,60 @@ jobs:
           npx playwright install --with-deps chromium
           npm run e2e
 
-  # 3. Deploys the static preview artifact to GitHub Pages (executes zero repo code).
+  # 3. Clean trusted VM: builds `/master/` purely from `master` (never installs
+  #    candidate .tgz) and copies symlink-checked static files into `/<subpath>/`.
+  assemble-preview-pages:
+    name: Assemble /master/ & Preview Pages
+    if: inputs.deploy_pages
+    needs: build-candidate-preview
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout example repository (master)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download candidate preview static bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-example-dist
+          path: candidate-dist
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Build /master/ and assemble combined GitHub Pages site
+        env:
+          CANDIDATE_DIST_DIR: ${{ github.workspace }}/candidate-dist
+          SUBPATH: ${{ needs.build-candidate-preview.outputs.subpath }}
+          OUT_DIR: ${{ github.workspace }}/pages-site
+        run: bash .github/scripts/assemble-preview-pages.sh
+
+      - name: Upload GitHub Pages preview artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: pages-site
+
+  # 4. Deploys the static preview artifact to GitHub Pages (executes zero repo code).
   deploy-preview:
     name: Deploy Preview to GitHub Pages
     if: inputs.deploy_pages
-    needs: build-preview
+    needs: [build-candidate-preview, assemble-preview-pages]
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}${{ needs.build-preview.outputs.subpath }}/
+      url: ${{ steps.deployment.outputs.page_url }}${{ needs.build-candidate-preview.outputs.subpath }}/
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
@@ -159,11 +233,11 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
-  # 4. Verifies propagation and executes Playwright E2E against the live preview URL.
+  # 5. Verifies propagation and executes Playwright E2E against the live preview URL.
   e2e-live-preview:
     name: Run Playwright E2E Against Live Preview URL
     if: inputs.deploy_pages
-    needs: [build-preview, deploy-preview]
+    needs: [build-candidate-preview, deploy-preview]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -182,8 +256,8 @@ jobs:
       - name: Wait for live GitHub Pages deployment to serve this build
         env:
           PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
-          SUBPATH: ${{ needs.build-preview.outputs.subpath }}
-          EXPECTED_STAMP: ${{ needs.build-preview.outputs.build_stamp }}
+          SUBPATH: ${{ needs.build-candidate-preview.outputs.subpath }}
+          EXPECTED_STAMP: ${{ needs.build-candidate-preview.outputs.build_stamp }}
         run: bash .github/scripts/wait-for-preview.sh
 
       - name: Install dependencies & Playwright Chromium
@@ -194,8 +268,8 @@ jobs:
       - name: Run Playwright E2E against live deployed preview
         env:
           PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
-          SUBPATH: ${{ needs.build-preview.outputs.subpath }}
-          EXPECTED_LIB_VERSION: ${{ needs.build-preview.outputs.expected_version }}
+          SUBPATH: ${{ needs.build-candidate-preview.outputs.subpath }}
+          EXPECTED_LIB_VERSION: ${{ needs.build-candidate-preview.outputs.expected_version }}
         run: |
           export BASE_URL="${PAGE_URL%/}/${SUBPATH}/"
           echo "Running Playwright E2E against $BASE_URL"
