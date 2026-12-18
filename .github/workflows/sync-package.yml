@@ -1,21 +1,25 @@
+# Opens an E2E-verified PR bumping `ngx-mat-select-search` after a published
+# version is live on npm (keeping the StackBlitz demo current).
 name: Sync ngx-mat-select-search Package
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Published ngx-mat-select-search version on npm (e.g. 10.0.0)"
+        description: "Published ngx-mat-select-search semver on npm (e.g. 9.1.0)"
         required: true
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   sync-package:
-    name: Update ngx-mat-select-search to ${{ inputs.version }}
+    name: Update ngx-mat-select-search
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,36 +30,10 @@ jobs:
           node-version: "24.x"
           cache: npm
 
-      - name: Wait for ngx-mat-select-search@${{ inputs.version }} on npm
+      - name: Validate version, install from npm, build, and run Playwright E2E
         env:
           TARGET_VERSION: ${{ inputs.version }}
-        run: |
-          for i in $(seq 1 24); do
-            if npm view "ngx-mat-select-search@${TARGET_VERSION}" version >/dev/null 2>&1; then
-              echo "Found ngx-mat-select-search@${TARGET_VERSION} on npm!"
-              exit 0
-            fi
-            echo "Attempt $i: waiting for npm registry propagation..."
-            sleep 5
-          done
-          echo "::error::ngx-mat-select-search@${TARGET_VERSION} did not appear on npm in time"
-          exit 1
-
-      - name: Install updated ngx-mat-select-search version
-        env:
-          TARGET_VERSION: ${{ inputs.version }}
-        run: |
-          npm ci
-          npm install "ngx-mat-select-search@^${TARGET_VERSION}"
-
-      - name: Build and run Playwright E2E
-        env:
-          E2E_SERVE_DIST: "1"
-          EXPECTED_LIB_VERSION: ${{ inputs.version }}
-        run: |
-          npm run build
-          npx playwright install --with-deps chromium
-          npm run e2e
+        run: bash .github/scripts/sync-package.sh
 
       - name: Open Pull Request
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
