@@ -1,3 +1,16 @@
+# Builds a candidate `ngx-mat-select-search` tarball into this example app,
+# deploys it to GitHub Pages under `/<subpath>/` (preserving `/master/`), and
+# executes Playwright E2E against the live deployed URL.
+#
+# Security & job-isolation model:
+# - Runs only on maintainer / EXAMPLE_REPO_TOKEN `workflow_dispatch`.
+# - `pack-library` builds the candidate `lib_ref` (which may be an external PR)
+#   in an isolated VM with `contents: read` and ZERO secrets, uploading ONLY the
+#   packed `.tgz` tarball.
+# - `build-preview` runs on a fresh VM, builds `/master/` FIRST, verifies the
+#   `.tgz` via `.github/scripts/verify-tarball-safe.mjs` (package name, semver,
+#   no install lifecycle scripts), and installs with `--ignore-scripts`.
+# - `deploy-preview` executes zero repository code.
 name: Preview & E2E (Candidate Library)
 
 on:
@@ -32,20 +45,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-candidate:
-    name: Pack Candidate Library & Build Example Preview
+  # 1. Isolated untrusted VM: checks out ONLY ngx-mat-select-search at `lib_ref`,
+  #    builds and packs the candidate .tgz, and uploads solely the tarball.
+  pack-library:
+    name: Pack Candidate Library Tarball
     runs-on: ubuntu-latest
-    outputs:
-      expected_version: ${{ steps.pack-lib.outputs.version }}
-      build_stamp: ${{ steps.stamp.outputs.build_stamp }}
-      subpath: ${{ steps.stamp.outputs.subpath }}
+    permissions:
+      contents: read
     steps:
-      - name: Checkout example repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: example
-
-      - name: Checkout ngx-mat-select-search at ${{ inputs.lib_ref }}
+      - name: Checkout candidate ngx-mat-select-search ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bithost-gmbh/ngx-mat-select-search
@@ -58,96 +66,86 @@ jobs:
           node-version: "24.x"
 
       - name: Build and pack candidate library tarball
-        id: pack-lib
         working-directory: lib
-        env:
-          INPUT_EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
           npm ci
           npm run build-lib
           mkdir -p "$GITHUB_WORKSPACE/candidate-pkg"
           (cd dist-lib && npm pack --pack-destination "$GITHUB_WORKSPACE/candidate-pkg")
-          VERSION="$INPUT_EXPECTED_VERSION"
-          if [ -z "$VERSION" ]; then
-            VERSION="$(node -p "require('./dist-lib/package.json').version")"
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Build /master/ and candidate /${{ inputs.subpath }}/ previews
-        id: stamp
-        working-directory: example
+      - name: Upload candidate tarball artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-library-tgz
+          path: candidate-pkg/*.tgz
+          retention-days: 1
+
+  # 2. Clean VM: builds stable `/master/` first, verifies the candidate tarball
+  #    has no install lifecycle scripts, installs it with `--ignore-scripts`,
+  #    and builds `/<subpath>/` into an atomic GitHub Pages artifact.
+  build-preview:
+    name: Build /master/ & Candidate Preview
+    needs: pack-library
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      expected_version: ${{ steps.build.outputs.expected_version }}
+      build_stamp: ${{ steps.build.outputs.build_stamp }}
+      subpath: ${{ steps.build.outputs.subpath }}
+    steps:
+      - name: Checkout example repository (master)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download candidate library tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-library-tgz
+          path: candidate-pkg
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Verify tarball and build /master/ + candidate preview
+        id: build
         env:
+          TGZ_DIR: ${{ github.workspace }}/candidate-pkg
           INPUT_LIB_REF: ${{ inputs.lib_ref }}
-          INPUT_DEPLOY_PAGES: ${{ inputs.deploy_pages }}
+          INPUT_EXPECTED_VERSION: ${{ inputs.expected_version }}
           INPUT_SUBPATH: ${{ inputs.subpath }}
-          PACK_VERSION: ${{ steps.pack-lib.outputs.version }}
-        run: |
-          SUBPATH="${INPUT_SUBPATH:-prerelease}"
-          if ! [[ "$SUBPATH" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$SUBPATH" = "master" ]; then
-            echo "::error::Invalid subpath '$SUBPATH'. Use lowercase alphanumeric/hyphen/underscore and not 'master'."
-            exit 1
-          fi
-
-          npm ci
-
-          # Keep /master/ intact alongside /<subpath>/ in the atomic GitHub Pages artifact
-          if [ "$INPUT_DEPLOY_PAGES" = "true" ]; then
-            rm -rf pages-site
-            mkdir -p pages-site/master "pages-site/${SUBPATH}"
-            npm run build -- --base-href=/ngx-mat-select-search-example/master/
-            cp -r dist/browser/. pages-site/master/
-          fi
-
-          # Install candidate tarball and build preview under /<subpath>/
-          TGZ="$(ls "$GITHUB_WORKSPACE"/candidate-pkg/*.tgz | head -n 1)"
-          npm install --no-save "$TGZ"
-          if [ "$INPUT_DEPLOY_PAGES" = "true" ]; then
-            npm run build -- --base-href="/ngx-mat-select-search-example/${SUBPATH}/"
-            cp -r dist/browser/. "pages-site/${SUBPATH}/"
-            BUILD_STAMP="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-            BUILD_STAMP="$BUILD_STAMP" SUBPATH="$SUBPATH" node -e "
-              const fs = require('node:fs');
-              fs.writeFileSync('pages-site/' + process.env.SUBPATH + '/build-info.json', JSON.stringify({
-                libRef: process.env.INPUT_LIB_REF,
-                version: process.env.PACK_VERSION,
-                subpath: process.env.SUBPATH,
-                buildStamp: process.env.BUILD_STAMP,
-              }) + '\n');
-            "
-            sed "s/__SUBPATH__/${SUBPATH}/g" .github/pages/preview-index.html > pages-site/index.html
-            echo "build_stamp=$BUILD_STAMP" >> "$GITHUB_OUTPUT"
-          else
-            npm run build
-          fi
-          echo "subpath=$SUBPATH" >> "$GITHUB_OUTPUT"
+          INPUT_DEPLOY_PAGES: ${{ inputs.deploy_pages }}
+        run: bash .github/scripts/build-preview-site.sh
 
       - name: Upload GitHub Pages preview artifact
         if: inputs.deploy_pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: example/pages-site
+          path: pages-site
 
       - name: Run local Playwright E2E (when deploy_pages is false)
         if: "!inputs.deploy_pages"
-        working-directory: example
         env:
           E2E_SERVE_DIST: "1"
-          EXPECTED_LIB_VERSION: ${{ steps.pack-lib.outputs.version }}
+          EXPECTED_LIB_VERSION: ${{ steps.build.outputs.expected_version }}
         run: |
           npx playwright install --with-deps chromium
           npm run e2e
 
+  # 3. Deploys the static preview artifact to GitHub Pages (executes zero repo code).
   deploy-preview:
-    name: Deploy Preview to GitHub Pages (/${{ needs.build-candidate.outputs.subpath }}/)
+    name: Deploy Preview to GitHub Pages
     if: inputs.deploy_pages
-    needs: build-candidate
+    needs: build-preview
     runs-on: ubuntu-latest
     permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}${{ needs.build-candidate.outputs.subpath }}/
+      url: ${{ steps.deployment.outputs.page_url }}${{ needs.build-preview.outputs.subpath }}/
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
@@ -158,11 +156,14 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
+  # 4. Verifies propagation and executes Playwright E2E against the live preview URL.
   e2e-live-preview:
     name: Run Playwright E2E Against Live Preview URL
     if: inputs.deploy_pages
-    needs: [build-candidate, deploy-preview]
+    needs: [build-preview, deploy-preview]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout example repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,24 +177,9 @@ jobs:
       - name: Wait for live GitHub Pages deployment to serve this build
         env:
           PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
-          SUBPATH: ${{ needs.build-candidate.outputs.subpath }}
-          EXPECTED_STAMP: ${{ needs.build-candidate.outputs.build_stamp }}
-        run: |
-          BASE="${PAGE_URL%/}/${SUBPATH}"
-          INFO_URL="${BASE}/build-info.json"
-          echo "Waiting for $INFO_URL to report buildStamp=$EXPECTED_STAMP"
-          for i in $(seq 1 30); do
-            BODY="$(curl -fsSL -H 'Cache-Control: no-cache' "${INFO_URL}?t=$(date +%s)" 2>/dev/null || true)"
-            STAMP="$(echo "$BODY" | jq -r '.buildStamp // empty' 2>/dev/null || true)"
-            echo "Attempt $i: buildStamp='$STAMP'"
-            if [ "$STAMP" = "$EXPECTED_STAMP" ]; then
-              echo "Live preview is serving the new build!"
-              exit 0
-            fi
-            sleep 3
-          done
-          echo "::error::Live preview did not serve buildStamp=$EXPECTED_STAMP in time"
-          exit 1
+          SUBPATH: ${{ needs.build-preview.outputs.subpath }}
+          EXPECTED_STAMP: ${{ needs.build-preview.outputs.build_stamp }}
+        run: bash .github/scripts/wait-for-preview.sh
 
       - name: Install dependencies & Playwright Chromium
         run: |
@@ -203,8 +189,8 @@ jobs:
       - name: Run Playwright E2E against live deployed preview
         env:
           PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
-          SUBPATH: ${{ needs.build-candidate.outputs.subpath }}
-          EXPECTED_LIB_VERSION: ${{ needs.build-candidate.outputs.expected_version }}
+          SUBPATH: ${{ needs.build-preview.outputs.subpath }}
+          EXPECTED_LIB_VERSION: ${{ needs.build-preview.outputs.expected_version }}
         run: |
           export BASE_URL="${PAGE_URL%/}/${SUBPATH}/"
           echo "Running Playwright E2E against $BASE_URL"

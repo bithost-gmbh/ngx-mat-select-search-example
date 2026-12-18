@@ -19,9 +19,14 @@ const mimeTypes = {
 
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
-  let filePath = path.join(distDir, urlPath === '/' ? 'index.html' : urlPath);
+  const relPath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  let filePath = path.resolve(distDir, relPath);
 
-  if (!filePath.startsWith(distDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  if (
+    (filePath !== distDir && !filePath.startsWith(distDir + path.sep)) ||
+    !fs.existsSync(filePath) ||
+    fs.statSync(filePath).isDirectory()
+  ) {
     filePath = path.join(distDir, 'index.html');
   }
 
