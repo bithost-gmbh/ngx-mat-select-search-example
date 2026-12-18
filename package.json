@@ -6,7 +6,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build --configuration production",
-    "build.ci": "ng build --configuration production --base-href=/ngx-mat-select-search-example/",
+    "build.ci": "ng build --configuration production --base-href=/ngx-mat-select-search-example/master/",
     "e2e": "playwright test"
   },
   "private": true,

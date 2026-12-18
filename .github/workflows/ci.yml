@@ -52,18 +52,23 @@ jobs:
           path: playwright-report
           retention-days: 7
 
-      - name: Build for GitHub Pages
+      - name: Build GitHub Pages site under /master/
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        run: npm run build.ci
+        run: |
+          npm run build -- --base-href=/ngx-mat-select-search-example/master/
+          rm -rf pages-site
+          mkdir -p pages-site/master
+          cp -r dist/browser/. pages-site/master/
+          cp .github/pages/index.html pages-site/index.html
 
       - name: Upload GitHub Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: dist/browser
+          path: pages-site
 
   deploy-pages:
-    name: Deploy Example App to GitHub Pages
+    name: Deploy Example App to GitHub Pages (/master/)
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: build-and-e2e
     runs-on: ubuntu-latest
@@ -72,7 +77,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url }}master/
     steps:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
