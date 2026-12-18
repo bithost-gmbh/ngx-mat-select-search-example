@@ -13,6 +13,11 @@ on:
         required: false
         default: ""
         type: string
+      subpath:
+        description: "GitHub Pages subpath for the candidate preview (e.g. prerelease)"
+        required: false
+        default: "prerelease"
+        type: string
       deploy_pages:
         description: "Deploy the preview build to GitHub Pages and run Playwright E2E against the live URL"
         required: false
@@ -33,6 +38,7 @@ jobs:
     outputs:
       expected_version: ${{ steps.pack-lib.outputs.version }}
       build_stamp: ${{ steps.stamp.outputs.build_stamp }}
+      subpath: ${{ steps.stamp.outputs.subpath }}
     steps:
       - name: Checkout example repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,38 +73,71 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Install candidate tarball into example app and build
+      - name: Build /master/ and candidate /${{ inputs.subpath }}/ previews
         id: stamp
         working-directory: example
         env:
           INPUT_LIB_REF: ${{ inputs.lib_ref }}
           INPUT_DEPLOY_PAGES: ${{ inputs.deploy_pages }}
+          INPUT_SUBPATH: ${{ inputs.subpath }}
           PACK_VERSION: ${{ steps.pack-lib.outputs.version }}
         run: |
+          SUBPATH="${INPUT_SUBPATH:-prerelease}"
+          if ! [[ "$SUBPATH" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$SUBPATH" = "master" ]; then
+            echo "::error::Invalid subpath '$SUBPATH'. Use lowercase alphanumeric/hyphen/underscore and not 'master'."
+            exit 1
+          fi
+
           npm ci
+
+          # Keep /master/ intact alongside /<subpath>/ in the atomic GitHub Pages artifact
+          if [ "$INPUT_DEPLOY_PAGES" = "true" ]; then
+            rm -rf pages-site
+            mkdir -p pages-site/master "pages-site/${SUBPATH}"
+            npm run build -- --base-href=/ngx-mat-select-search-example/master/
+            cp -r dist/browser/. pages-site/master/
+          fi
+
+          # Install candidate tarball and build preview under /<subpath>/
           TGZ="$(ls "$GITHUB_WORKSPACE"/candidate-pkg/*.tgz | head -n 1)"
           npm install --no-save "$TGZ"
           if [ "$INPUT_DEPLOY_PAGES" = "true" ]; then
-            npm run build.ci
+            npm run build -- --base-href="/ngx-mat-select-search-example/${SUBPATH}/"
+            cp -r dist/browser/. "pages-site/${SUBPATH}/"
+            BUILD_STAMP="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            BUILD_STAMP="$BUILD_STAMP" SUBPATH="$SUBPATH" node -e "
+              const fs = require('node:fs');
+              fs.writeFileSync('pages-site/' + process.env.SUBPATH + '/build-info.json', JSON.stringify({
+                libRef: process.env.INPUT_LIB_REF,
+                version: process.env.PACK_VERSION,
+                subpath: process.env.SUBPATH,
+                buildStamp: process.env.BUILD_STAMP,
+              }) + '\n');
+            "
+            cat > pages-site/index.html <<EOF
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta http-equiv="refresh" content="0; url=./master/">
+            <title>ngx-mat-select-search-example</title>
+          </head>
+          <body>
+            <p>Redirecting to <a href="./master/">/master/</a> (<a href="./${SUBPATH}/">/${SUBPATH}/</a> preview is also live).</p>
+          </body>
+          </html>
+          EOF
+            echo "build_stamp=$BUILD_STAMP" >> "$GITHUB_OUTPUT"
           else
             npm run build
           fi
-          BUILD_STAMP="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          BUILD_STAMP="$BUILD_STAMP" node -e "
-            const fs = require('node:fs');
-            fs.writeFileSync('dist/browser/build-info.json', JSON.stringify({
-              libRef: process.env.INPUT_LIB_REF,
-              version: process.env.PACK_VERSION,
-              buildStamp: process.env.BUILD_STAMP,
-            }) + '\n');
-          "
-          echo "build_stamp=$BUILD_STAMP" >> "$GITHUB_OUTPUT"
+          echo "subpath=$SUBPATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload GitHub Pages preview artifact
         if: inputs.deploy_pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: example/dist/browser
+          path: example/pages-site
 
       - name: Run local Playwright E2E (when deploy_pages is false)
         if: "!inputs.deploy_pages"
@@ -111,7 +150,7 @@ jobs:
           npm run e2e
 
   deploy-preview:
-    name: Deploy Preview to GitHub Pages
+    name: Deploy Preview to GitHub Pages (/${{ needs.build-candidate.outputs.subpath }}/)
     if: inputs.deploy_pages
     needs: build-candidate
     runs-on: ubuntu-latest
@@ -120,7 +159,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url }}${{ needs.build-candidate.outputs.subpath }}/
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
@@ -149,9 +188,10 @@ jobs:
       - name: Wait for live GitHub Pages deployment to serve this build
         env:
           PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
+          SUBPATH: ${{ needs.build-candidate.outputs.subpath }}
           EXPECTED_STAMP: ${{ needs.build-candidate.outputs.build_stamp }}
         run: |
-          BASE="${PAGE_URL%/}"
+          BASE="${PAGE_URL%/}/${SUBPATH}"
           INFO_URL="${BASE}/build-info.json"
           echo "Waiting for $INFO_URL to report buildStamp=$EXPECTED_STAMP"
           for i in $(seq 1 30); do
@@ -174,9 +214,13 @@ jobs:
 
       - name: Run Playwright E2E against live deployed preview
         env:
-          BASE_URL: ${{ needs.deploy-preview.outputs.page_url }}
+          PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
+          SUBPATH: ${{ needs.build-candidate.outputs.subpath }}
           EXPECTED_LIB_VERSION: ${{ needs.build-candidate.outputs.expected_version }}
-        run: npm run e2e
+        run: |
+          export BASE_URL="${PAGE_URL%/}/${SUBPATH}/"
+          echo "Running Playwright E2E against $BASE_URL"
+          npm run e2e
 
       - name: Upload Playwright report
         if: always()

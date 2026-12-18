@@ -3,7 +3,8 @@
 Example usage of [https://github.com/bithost-gmbh/ngx-mat-select-search](https://github.com/bithost-gmbh/ngx-mat-select-search).
 
 - **StackBlitz**: [https://stackblitz.com/github/bithost-gmbh/ngx-mat-select-search-example](https://stackblitz.com/github/bithost-gmbh/ngx-mat-select-search-example?file=src%2Fapp%2Fapp.component.html)
-- **GitHub Pages Preview**: [https://bithost-gmbh.github.io/ngx-mat-select-search-example/](https://bithost-gmbh.github.io/ngx-mat-select-search-example/)
+- **GitHub Pages (`master`)**: [https://bithost-gmbh.github.io/ngx-mat-select-search-example/master/](https://bithost-gmbh.github.io/ngx-mat-select-search-example/master/)
+- **GitHub Pages (`prerelease` preview)**: [https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/](https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/)
 
 ## Development server
 
