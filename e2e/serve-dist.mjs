@@ -1,11 +1,51 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { filePath, port as parsePort, relPath } from '../.github/scripts/validate.mjs';
+
+const validateFilePath = (raw, name) => {
+  if (
+    typeof raw !== 'string' ||
+    raw.length < 1 ||
+    raw.length > 512 ||
+    !/^[A-Za-z0-9._/@+-]+$/.test(raw) ||
+    raw.startsWith('-') ||
+    raw.split('/').includes('..')
+  ) {
+    throw new Error(`Invalid ${name}`);
+  }
+  return raw;
+};
+
+const validateRelPath = (raw) => {
+  if (
+    typeof raw !== 'string' ||
+    raw.length < 1 ||
+    raw.length > 256 ||
+    !/^[A-Za-z0-9._/-]+$/.test(raw) ||
+    raw.startsWith('/') ||
+    raw.endsWith('/') ||
+    raw.includes('//') ||
+    raw.split('/').some((seg) => seg === '.' || seg === '..')
+  ) {
+    throw new Error('Invalid request path');
+  }
+  return raw;
+};
+
+const parsePort = (raw) => {
+  if (!/^[1-9][0-9]{0,4}$/.test(raw)) {
+    throw new Error('Invalid PORT');
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new Error('Invalid PORT');
+  }
+  return n;
+};
 
 const distDir = path.resolve(
   process.env['DIST_DIR']
-    ? filePath(process.env['DIST_DIR'], 'DIST_DIR')
+    ? validateFilePath(process.env['DIST_DIR'], 'DIST_DIR')
     : path.join(process.cwd(), 'dist/browser')
 );
 if (!fs.existsSync(distDir) || !fs.statSync(distDir).isDirectory()) {
@@ -19,7 +59,7 @@ if (!fs.existsSync(indexFile) || fs.lstatSync(indexFile).isSymbolicLink() || !fs
   process.exit(1);
 }
 
-const port = parsePort(String(process.env['PORT'] ?? '4200'), 'PORT');
+const port = parsePort(String(process.env['PORT'] ?? '4200'));
 
 const mimeTypes = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -52,7 +92,7 @@ const server = http.createServer((req, res) => {
   let cleanRel = 'index.html';
   if (rawPath !== '/') {
     try {
-      cleanRel = relPath(rawPath.slice(1), 'request path', { maxLen: 256 });
+      cleanRel = validateRelPath(rawPath.slice(1));
     } catch {
       res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Bad Request');

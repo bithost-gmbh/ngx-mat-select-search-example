@@ -19,6 +19,9 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+      exclude:
+        # Our own package (published via staged OIDC + 2FA) updates StackBlitz promptly once live
+        - "ngx-mat-select-search"
     versioning-strategy: increase
     open-pull-requests-limit: 5
     commit-message:
@@ -26,8 +29,6 @@ updates:
       prefix-development: "chore"
       include: "scope"
     ignore:
-      # Synced automatically after npm publish via sync-package.yml
-      - dependency-name: "ngx-mat-select-search"
       # Major Angular / TypeScript upgrades are coordinated manually
       - dependency-name: "@angular/*"
         update-types: ["version-update:semver-major"]
@@ -46,6 +47,7 @@ updates:
       npm-minor-and-patch:
         exclude-patterns:
           - "@angular/*"
+          - "ngx-mat-select-search"
         update-types:
           - "minor"
           - "patch"

@@ -4,12 +4,11 @@ Guidance for AI coding agents and maintainers working in `bithost-gmbh/ngx-mat-s
 
 ## Role of This Repository
 
-This standalone Angular application serves four purposes for `bithost-gmbh/ngx-mat-select-search`:
+This standalone Angular application serves three purposes for `bithost-gmbh/ngx-mat-select-search`:
 
-1. **Live StackBlitz demo**: StackBlitz loads directly from `master`.
-2. **Online pre-release preview host**: `.github/workflows/preview-and-e2e.yml` builds a candidate `ngx-mat-select-search` tarball into this app, deploys it to GitHub Pages under `/prerelease/` (`https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/`) while keeping `/master/` (`https://bithost-gmbh.github.io/ngx-mat-select-search-example/master/`) intact, waits for `prerelease/build-info.json` propagation, and runs Playwright E2E against the live `/prerelease/` URL.
-3. **Playwright E2E test suite**: `e2e/select-search.spec.ts` exercises all core `ngx-mat-select-search` flows (single select, multi-select preservation, custom clear icon, custom no-entries-found, option groups, server-side search, toggle-all checkbox, and keyboard navigation).
-4. **Historical Angular compatibility testbed**: `ngx-mat-select-search`'s `.github/workflows/compat-matrix.yml` checks out historical commits from this repo to build and E2E-test candidate library tarballs across older Angular majors:
+1. **Live StackBlitz & GitHub Pages demo**: StackBlitz loads directly from `master`, and pushes to `master` deploy `https://bithost-gmbh.github.io/ngx-mat-select-search-example/master/`. Dependabot automatically opens E2E-verified PRs updating `ngx-mat-select-search` whenever a new version is approved and live on npm.
+2. **Playwright E2E test suite**: `e2e/select-search.spec.ts` exercises all core `ngx-mat-select-search` flows (single select, multi-select preservation, custom clear icon, custom no-entries-found, option groups, server-side search, toggle-all checkbox, and keyboard navigation). `ngx-mat-select-search`'s `ci.yml` and `release.yml` check out this repo read-only to test packed `.tgz` tarballs locally.
+3. **Historical Angular compatibility testbed**: `ngx-mat-select-search`'s `.github/workflows/compat-matrix.yml` checks out historical commits from this repo to build and E2E-test candidate library tarballs across older Angular majors:
    - Angular 21: `59948ee`
    - Angular 20: `b949413`
    - Angular 19: `538f252`
@@ -24,7 +23,6 @@ npm ci
 npm run build                                    # Production build (dist/browser)
 npm run build.ci                                 # Production build with /master/ GitHub Pages base-href
 E2E_SERVE_DIST=1 npm run e2e                     # Serve dist/browser locally and run Playwright E2E
-BASE_URL=https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/ npm run e2e
 ```
 
 Optional E2E environment variables:
@@ -36,6 +34,4 @@ Optional E2E environment variables:
 
 ## Workflows
 
-- `.github/workflows/ci.yml`: Runs production build + local Playwright E2E on PRs and `master`, and deploys `master` to GitHub Pages.
-- `.github/workflows/preview-and-e2e.yml`: Dispatched by `ngx-mat-select-search`'s `release.yml` (or manually) to build a candidate `lib_ref`, deploy the online GitHub Pages preview, and run Playwright E2E against the live URL.
-- `.github/workflows/sync-package.yml`: Dispatched after an npm publish to install the newly published `ngx-mat-select-search` version, verify build + E2E, and open a PR updating `master` (and StackBlitz).
+- `.github/workflows/ci.yml`: Runs `zizmor`, production build, and local Playwright E2E on PRs and `master`, and deploys `master` to GitHub Pages (`/master/`).
