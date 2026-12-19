@@ -81,29 +81,9 @@ jobs:
       - name: Validate and apply updated manifests
         env:
           TARGET_VERSION: ${{ needs.prepare-and-verify.outputs.version }}
-        run: |
-          source .github/scripts/sanitize.sh
-          VERSION="$(sanitize_semver "$TARGET_VERSION" "TARGET_VERSION")"
-          for f in package.json package-lock.json; do
-            if [ ! -f "manifests/${f}" ] || [ -L "manifests/${f}" ]; then
-              echo "::error::Expected regular file manifests/${f}"
-              exit 1
-            fi
-          done
-          EXPECTED_SPEC="^${VERSION}" node -e '
-            const fs = require("node:fs");
-            const pkg = JSON.parse(fs.readFileSync("manifests/package.json", "utf8"));
-            const lock = JSON.parse(fs.readFileSync("manifests/package-lock.json", "utf8"));
-            if (!pkg.dependencies || pkg.dependencies["ngx-mat-select-search"] !== process.env.EXPECTED_SPEC) {
-              throw new Error("manifests/package.json dependency spec mismatch");
-            }
-            if (!lock || typeof lock !== "object" || typeof lock.lockfileVersion !== "number") {
-              throw new Error("manifests/package-lock.json is not a valid lockfile");
-            }
-          '
-          cp -- manifests/package.json package.json
-          cp -- manifests/package-lock.json package-lock.json
-          rm -rf -- manifests
+          MANIFESTS_DIR: ${{ github.workspace }}/manifests
+          REPO_DIR: ${{ github.workspace }}
+        run: node .github/scripts/apply-sync-manifests.mjs
 
       - name: Open Pull Request
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
