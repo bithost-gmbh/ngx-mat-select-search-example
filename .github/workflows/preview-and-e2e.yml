@@ -66,26 +66,52 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Checkout trusted scripts from example repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
+      - name: Sanitize dispatch inputs
+        id: validate
+        env:
+          INPUT_LIB_REF: ${{ inputs.lib_ref }}
+          INPUT_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          INPUT_SUBPATH: ${{ inputs.subpath }}
+        run: |
+          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
+          LIB_REF="$(sanitize_git_ref "$INPUT_LIB_REF" "lib_ref")"
+          EXPECTED_SHA=""
+          if [ -n "$INPUT_EXPECTED_SHA" ]; then
+            EXPECTED_SHA="$(sanitize_hex_sha "$INPUT_EXPECTED_SHA" "expected_sha")"
+          fi
+          if [ -n "$INPUT_SUBPATH" ]; then
+            sanitize_subpath "$INPUT_SUBPATH" "subpath" >/dev/null
+          fi
+          {
+            echo "lib_ref=${LIB_REF}"
+            echo "expected_sha=${EXPECTED_SHA}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Checkout candidate ngx-mat-select-search ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bithost-gmbh/ngx-mat-select-search
-          ref: ${{ inputs.lib_ref }}
+          ref: ${{ steps.validate.outputs.lib_ref }}
           path: lib
           persist-credentials: false
 
       - name: Verify checked-out commit matches expected SHA
-        if: inputs.expected_sha != ''
+        if: steps.validate.outputs.expected_sha != ''
         working-directory: lib
         env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SHA: ${{ steps.validate.outputs.expected_sha }}
         run: |
-          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "::error::Invalid EXPECTED_SHA '${EXPECTED_SHA}'"
-            exit 1
-          fi
-          ACTUAL_SHA="$(git rev-parse HEAD)"
-          if [ "${ACTUAL_SHA,,}" != "${EXPECTED_SHA,,}" ]; then
+          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
+          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
+          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::Candidate ref changed before build (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
             exit 1
           fi
@@ -271,7 +297,15 @@ jobs:
           SUBPATH: ${{ needs.build-candidate-preview.outputs.subpath }}
           EXPECTED_LIB_VERSION: ${{ needs.build-candidate-preview.outputs.expected_version }}
         run: |
-          export BASE_URL="${PAGE_URL%/}/${SUBPATH}/"
+          source .github/scripts/sanitize.sh
+          PAGE_URL="$(sanitize_https_url "$PAGE_URL" "PAGE_URL" "bithost-gmbh.github.io")"
+          SUBPATH="$(sanitize_subpath "$SUBPATH" "SUBPATH")"
+          if [ -n "${EXPECTED_LIB_VERSION:-}" ]; then
+            EXPECTED_LIB_VERSION="$(sanitize_semver "$EXPECTED_LIB_VERSION" "EXPECTED_LIB_VERSION")"
+            export EXPECTED_LIB_VERSION
+          fi
+          BASE_URL="$(sanitize_https_url "${PAGE_URL%/}/${SUBPATH}/" "BASE_URL" "bithost-gmbh.github.io")"
+          export BASE_URL
           echo "Running Playwright E2E against $BASE_URL"
           npm run e2e
 

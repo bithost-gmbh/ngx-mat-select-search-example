@@ -1,40 +1,77 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sanitizePort, sanitizeRelPath } from '../.github/scripts/sanitize.mjs';
 
 const distDir = path.resolve(process.cwd(), 'dist/browser');
-const port = Number(process.env['PORT'] ?? 4200);
+if (!fs.existsSync(distDir) || !fs.statSync(distDir).isDirectory()) {
+  console.error(`Dist directory not found: ${distDir}`);
+  process.exit(1);
+}
+const realDistDir = fs.realpathSync(distDir);
+const port = sanitizePort(String(process.env['PORT'] ?? '4200'), 'PORT');
 
-const mimeTypes = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.ico': 'image/x-icon',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-};
+const mimeTypes = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'application/javascript; charset=utf-8'],
+  ['.mjs', 'application/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.ico', 'image/x-icon'],
+  ['.png', 'image/png'],
+  ['.svg', 'image/svg+xml'],
+  ['.woff2', 'font/woff2'],
+]);
+
+const indexFile = path.join(realDistDir, 'index.html');
 
 const server = http.createServer((req, res) => {
-  const urlPath = (req.url || '/').split('?')[0];
-  const relPath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-  let filePath = path.resolve(distDir, relPath);
+  const rawUrl = req.url || '/';
+  if (rawUrl.includes('\0') || rawUrl.length > 1024) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
 
-  if (
-    (filePath !== distDir && !filePath.startsWith(distDir + path.sep)) ||
-    !fs.existsSync(filePath) ||
-    fs.statSync(filePath).isDirectory()
-  ) {
-    filePath = path.join(distDir, 'index.html');
+  const queryIdx = rawUrl.indexOf('?');
+  const rawPath = queryIdx === -1 ? rawUrl : rawUrl.slice(0, queryIdx);
+  if (!rawPath.startsWith('/')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
+
+  let cleanRel = 'index.html';
+  if (rawPath !== '/') {
+    try {
+      cleanRel = sanitizeRelPath(rawPath.slice(1), 'request path', { maxLen: 256 });
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
+  }
+
+  const candidate = path.resolve(realDistDir, cleanRel);
+  const insideDist = candidate.startsWith(`${realDistDir}${path.sep}`);
+
+  let filePath = indexFile;
+  if (insideDist && fs.existsSync(candidate)) {
+    const lstat = fs.lstatSync(candidate);
+    if (lstat.isFile() && !lstat.isSymbolicLink()) {
+      const realCandidate = fs.realpathSync(candidate);
+      if (realCandidate.startsWith(`${realDistDir}${path.sep}`)) {
+        filePath = realCandidate;
+      }
+    }
   }
 
   const ext = path.extname(filePath);
-  res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
+  const contentType = mimeTypes.get(ext) || 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': contentType });
   fs.createReadStream(filePath).pipe(res);
 });
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`Serving ${distDir} on http://127.0.0.1:${port}`);
+  console.log(`Serving ${realDistDir} on http://127.0.0.1:${port}`);
 });

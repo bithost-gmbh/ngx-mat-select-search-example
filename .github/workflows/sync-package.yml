@@ -31,6 +31,7 @@ jobs:
           cache: npm
 
       - name: Validate version, install from npm, build, and run Playwright E2E
+        id: sync
         env:
           TARGET_VERSION: ${{ inputs.version }}
         run: bash .github/scripts/sync-package.sh
@@ -38,13 +39,13 @@ jobs:
       - name: Open Pull Request
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
-          branch: chore/update-ngx-mat-select-search-${{ inputs.version }}
-          title: "chore(deps): update ngx-mat-select-search to ${{ inputs.version }}"
-          commit-message: "chore(deps): update ngx-mat-select-search to ${{ inputs.version }}"
+          branch: chore/update-ngx-mat-select-search-${{ steps.sync.outputs.version }}
+          title: "chore(deps): update ngx-mat-select-search to ${{ steps.sync.outputs.version }}"
+          commit-message: "chore(deps): update ngx-mat-select-search to ${{ steps.sync.outputs.version }}"
           body: |
-            Automated update after publishing `ngx-mat-select-search@${{ inputs.version }}` to npm.
+            Automated update after publishing `ngx-mat-select-search@${{ steps.sync.outputs.version }}` to npm.
 
-            - Updated `ngx-mat-select-search` to `^${{ inputs.version }}`
+            - Updated `ngx-mat-select-search` to `^${{ steps.sync.outputs.version }}`
             - Verified production build and Playwright E2E tests pass
             - Merging this PR also updates the live StackBlitz demo
           delete-branch: true

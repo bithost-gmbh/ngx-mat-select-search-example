@@ -3,17 +3,22 @@
 # npm, installs it, builds the example app, and runs the Playwright E2E suite.
 #
 # Environment variables:
-#   TARGET_VERSION - Published ngx-mat-select-search semver (strictly validated)
+#   TARGET_VERSION - Published ngx-mat-select-search semver (strictly sanitized)
+#   GITHUB_OUTPUT  - Optional GitHub Actions output file; receives sanitized `version`
 set -euo pipefail
 
-TARGET_VERSION="${TARGET_VERSION:?TARGET_VERSION must be set}"
-if ! [[ "$TARGET_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-  echo "::error::Invalid semver TARGET_VERSION: '${TARGET_VERSION}'"
-  exit 1
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/sanitize.sh
+source "${SCRIPT_DIR}/sanitize.sh"
+
+TARGET_VERSION="$(sanitize_semver "${TARGET_VERSION:?TARGET_VERSION must be set}" "TARGET_VERSION")"
+OUTPUT_FILE=""
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  OUTPUT_FILE="$(sanitize_path "$GITHUB_OUTPUT" "GITHUB_OUTPUT")"
 fi
 
 for i in $(seq 1 24); do
-  if npm view "ngx-mat-select-search@${TARGET_VERSION}" version >/dev/null 2>&1; then
+  if npm view -- "ngx-mat-select-search@${TARGET_VERSION}" version >/dev/null 2>&1; then
     echo "Found ngx-mat-select-search@${TARGET_VERSION} on npm!"
     break
   fi
@@ -26,7 +31,11 @@ for i in $(seq 1 24); do
 done
 
 npm ci
-npm install "ngx-mat-select-search@^${TARGET_VERSION}"
+npm install -- "ngx-mat-select-search@^${TARGET_VERSION}"
 npm run build
 npx playwright install --with-deps chromium
 E2E_SERVE_DIST=1 EXPECTED_LIB_VERSION="$TARGET_VERSION" npm run e2e
+
+if [ -n "$OUTPUT_FILE" ]; then
+  echo "version=${TARGET_VERSION}" >> "$OUTPUT_FILE"
+fi
