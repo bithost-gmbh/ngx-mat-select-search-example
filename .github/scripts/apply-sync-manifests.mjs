@@ -5,8 +5,8 @@
  * clean checkout before `open-pr` creates the update PR.
  *
  * Security:
- *   - Reconstructs all inputs (`TARGET_VERSION`, `MANIFESTS_DIR`, `REPO_DIR`) via
- *     copy-by-allowlist (`sanitize.mjs`).
+ *   - Validates all inputs (`TARGET_VERSION`, `MANIFESTS_DIR`, `REPO_DIR`) via
+ *     `validate.mjs`.
  *   - Rejects symlinks and non-regular files in `MANIFESTS_DIR`.
  *   - Verifies both manifests are valid JSON, that `package.json` declares
  *     `dependencies["ngx-mat-select-search"] === "^<version>"`, and that
@@ -16,22 +16,22 @@
  *     removes `MANIFESTS_DIR` afterwards.
  *
  * Environment variables:
- *   TARGET_VERSION - Sanitized semver string from prepare-and-verify output
+ *   TARGET_VERSION - Validated semver string from prepare-and-verify output
  *   MANIFESTS_DIR  - Directory containing downloaded manifests (default: "manifests")
  *   REPO_DIR       - Repository root directory (default: process.cwd())
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { sanitizeFilePath, sanitizeSemver } from './sanitize.mjs';
+import { filePath, semver } from './validate.mjs';
 
-const version = sanitizeSemver(process.env['TARGET_VERSION'] || '', 'TARGET_VERSION', {
+const version = semver(process.env['TARGET_VERSION'] || '', 'TARGET_VERSION', {
   allowBuild: false,
 });
 const manifestsDir = path.resolve(
-  sanitizeFilePath(process.env['MANIFESTS_DIR'] || 'manifests', 'MANIFESTS_DIR')
+  filePath(process.env['MANIFESTS_DIR'] || 'manifests', 'MANIFESTS_DIR')
 );
 const repoDir = path.resolve(
-  sanitizeFilePath(process.env['REPO_DIR'] || process.cwd(), 'REPO_DIR')
+  filePath(process.env['REPO_DIR'] || process.cwd(), 'REPO_DIR')
 );
 
 if (!fs.existsSync(manifestsDir) || fs.lstatSync(manifestsDir).isSymbolicLink() || !fs.lstatSync(manifestsDir).isDirectory()) {

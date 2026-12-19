@@ -74,26 +74,13 @@ jobs:
           path: scripts-repo
           persist-credentials: false
 
-      - name: Sanitize dispatch inputs
+      - name: Validate dispatch inputs
         id: validate
         env:
           INPUT_LIB_REF: ${{ inputs.lib_ref }}
           INPUT_EXPECTED_SHA: ${{ inputs.expected_sha }}
           INPUT_SUBPATH: ${{ inputs.subpath }}
-        run: |
-          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
-          LIB_REF="$(sanitize_git_ref "$INPUT_LIB_REF" "lib_ref")"
-          EXPECTED_SHA=""
-          if [ -n "$INPUT_EXPECTED_SHA" ]; then
-            EXPECTED_SHA="$(sanitize_hex_sha "$INPUT_EXPECTED_SHA" "expected_sha")"
-          fi
-          if [ -n "$INPUT_SUBPATH" ]; then
-            sanitize_subpath "$INPUT_SUBPATH" "subpath" >/dev/null
-          fi
-          {
-            echo "lib_ref=${LIB_REF}"
-            echo "expected_sha=${EXPECTED_SHA}"
-          } >> "$GITHUB_OUTPUT"
+        run: node scripts-repo/.github/scripts/validate-preview-inputs.mjs
 
       - name: Checkout candidate ngx-mat-select-search ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,14 +95,7 @@ jobs:
         working-directory: lib
         env:
           EXPECTED_SHA: ${{ steps.validate.outputs.expected_sha }}
-        run: |
-          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
-          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
-          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
-          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::Candidate ref changed before build (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
-            exit 1
-          fi
+        run: node "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/verify-head-sha.mjs"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -177,7 +157,7 @@ jobs:
           INPUT_EXPECTED_VERSION: ${{ inputs.expected_version }}
           INPUT_SUBPATH: ${{ inputs.subpath }}
           INPUT_DEPLOY_PAGES: ${{ inputs.deploy_pages }}
-        run: bash .github/scripts/build-preview-site.sh
+        run: node .github/scripts/build-preview-site.mjs
 
       - name: Upload candidate preview static bundle
         if: inputs.deploy_pages
@@ -228,7 +208,7 @@ jobs:
           CANDIDATE_DIST_DIR: ${{ github.workspace }}/candidate-dist
           SUBPATH: ${{ needs.build-candidate-preview.outputs.subpath }}
           OUT_DIR: ${{ github.workspace }}/pages-site
-        run: bash .github/scripts/assemble-preview-pages.sh
+        run: node .github/scripts/assemble-preview-pages.mjs
 
       - name: Upload GitHub Pages preview artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
@@ -285,7 +265,7 @@ jobs:
           PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
           SUBPATH: ${{ needs.build-candidate-preview.outputs.subpath }}
           EXPECTED_STAMP: ${{ needs.build-candidate-preview.outputs.build_stamp }}
-        run: bash .github/scripts/wait-for-preview.sh
+        run: node .github/scripts/wait-for-preview.mjs
 
       - name: Install dependencies & Playwright Chromium
         run: |
@@ -297,18 +277,7 @@ jobs:
           PAGE_URL: ${{ needs.deploy-preview.outputs.page_url }}
           SUBPATH: ${{ needs.build-candidate-preview.outputs.subpath }}
           EXPECTED_LIB_VERSION: ${{ needs.build-candidate-preview.outputs.expected_version }}
-        run: |
-          source .github/scripts/sanitize.sh
-          PAGE_URL="$(sanitize_https_url "$PAGE_URL" "PAGE_URL" "bithost-gmbh.github.io")"
-          SUBPATH="$(sanitize_subpath "$SUBPATH" "SUBPATH")"
-          if [ -n "${EXPECTED_LIB_VERSION:-}" ]; then
-            EXPECTED_LIB_VERSION="$(sanitize_semver "$EXPECTED_LIB_VERSION" "EXPECTED_LIB_VERSION")"
-            export EXPECTED_LIB_VERSION
-          fi
-          BASE_URL="$(sanitize_https_url "${PAGE_URL%/}/${SUBPATH}/" "BASE_URL" "bithost-gmbh.github.io")"
-          export BASE_URL
-          echo "Running Playwright E2E against $BASE_URL"
-          npm run e2e
+        run: node .github/scripts/run-live-e2e.mjs
 
       - name: Upload Playwright report
         if: always()

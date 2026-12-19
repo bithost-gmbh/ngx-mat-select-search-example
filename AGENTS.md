@@ -30,6 +30,7 @@ BASE_URL=https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease
 Optional E2E environment variables:
 - `BASE_URL`: Test against an already-running or deployed URL without launching a local server.
 - `E2E_SERVE_DIST=1`: Serve the built `dist/browser` bundle via `e2e/serve-dist.mjs` instead of `ng serve`.
+- `DIST_DIR`: Optional custom directory for `e2e/serve-dist.mjs` to serve (defaults to `dist/browser`).
 - `EXPECTED_LIB_VERSION`: Assert that the rendered `.version-info` banner displays a specific `ngx-mat-select-search` version.
 - `CHROME_BIN`: Optional path to a preinstalled Chromium/Chrome executable.
 

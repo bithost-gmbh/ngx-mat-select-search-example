@@ -48,7 +48,7 @@ jobs:
         id: sync
         env:
           TARGET_VERSION: ${{ inputs.version }}
-        run: bash .github/scripts/sync-package.sh
+        run: node .github/scripts/sync-package.mjs
 
       - name: Upload verified manifest updates
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

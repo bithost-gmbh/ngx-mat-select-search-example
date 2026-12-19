@@ -35,7 +35,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test CI helper and sanitization scripts
+      - name: Test CI helper scripts
         run: node --test .github/scripts/*.test.mjs
 
       - name: Audit GitHub Actions workflows (zizmor)
