@@ -53,7 +53,7 @@ PACK_VERSION="$(sanitize_semver "$RAW_PACK_VERSION" "PACK_VERSION")"
 echo "Verified candidate tarball: ngx-mat-select-search@${PACK_VERSION} (${TGZ})"
 
 npm ci
-npm install --no-save --ignore-scripts -- "$TGZ"
+npm install --no-save --ignore-scripts --legacy-peer-deps -- "$TGZ"
 
 if [ "$DEPLOY_PAGES" = "true" ]; then
   npm run build -- --base-href="/ngx-mat-select-search-example/${SUBPATH}/"

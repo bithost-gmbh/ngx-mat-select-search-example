@@ -31,7 +31,13 @@ for i in $(seq 1 24); do
 done
 
 npm ci
-npm install -- "ngx-mat-select-search@^${TARGET_VERSION}"
+npm install --ignore-scripts -- "ngx-mat-select-search@^${TARGET_VERSION}"
+RAW_INSTALLED_VERSION="$(node -p "require('./node_modules/ngx-mat-select-search/package.json').version")"
+INSTALLED_VERSION="$(sanitize_semver "$RAW_INSTALLED_VERSION" "installed ngx-mat-select-search version")"
+if [ "$INSTALLED_VERSION" != "$TARGET_VERSION" ]; then
+  echo "::error::Resolved ngx-mat-select-search@${INSTALLED_VERSION} does not match requested TARGET_VERSION ${TARGET_VERSION}"
+  exit 1
+fi
 npm run build
 npx playwright install --with-deps chromium
 E2E_SERVE_DIST=1 EXPECTED_LIB_VERSION="$TARGET_VERSION" npm run e2e

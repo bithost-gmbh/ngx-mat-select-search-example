@@ -22,11 +22,13 @@ This directory holds the shell and Node.js helper scripts invoked by `.github/wo
 
 | Script | Used By | Purpose |
 |---|---|---|
-| `sanitize.mjs` | `verify-tarball-safe.mjs`, `e2e/serve-dist.mjs` | Zero-dependency ESM copy-by-allowlist sanitization library reconstructing inputs char-by-char from immutable lookup `Map`s. |
+| `sanitize.mjs` | `verify-tarball-safe.mjs`, `apply-sync-manifests.mjs`, `e2e/serve-dist.mjs` | Zero-dependency ESM copy-by-allowlist sanitization library reconstructing inputs char-by-char from immutable lookup `Map`s. |
 | `sanitize.sh` | All `.github/scripts/*.sh` & workflow `run:` steps | Zero-dependency Bash copy-by-allowlist sanitization library using `LC_ALL=C tr -cd` with a trailing sentinel byte. |
-| `sanitize.test.mjs` | `ci.yml` (`node --test`) | Zero-dependency positive and adversarial test suite verifying both `sanitize.mjs` and `sanitize.sh`. |
-| `verify-tarball-safe.mjs` | `build-preview-site.sh` | Verifies tar archive entries via copy-by-allowlist (regular files/dirs only under allowlisted `package/*` paths), `name === 'ngx-mat-select-search'`, valid semver, `tslib`-only dependency, and zero `scripts`/`bin`. |
-| `build-preview-site.sh` | `preview-and-e2e.yml` | Sanitizes inputs, validates and installs the candidate `.tgz` with `--ignore-scripts` in an isolated VM, builds `/<subpath>/`, and writes `build-info.json`. |
+| `sanitize.test.mjs` | `ci.yml` (`node --test`) | Zero-dependency positive and adversarial test suite verifying `sanitize.mjs`, `sanitize.sh`, and `verify-tarball-safe.mjs`. |
+| `verify-tarball-safe.mjs` | `build-preview-site.sh` | Verifies tar archive entries via copy-by-allowlist (regular files/dirs only, zero duplicate paths, allowlisted `package/*` paths), `name === 'ngx-mat-select-search'`, valid semver, `tslib`-only runtime dep, `@angular/material`-only semver `peerDependencies`, and zero `scripts`/`bin`/`directories`/`schematics`. |
+| `build-preview-site.sh` | `preview-and-e2e.yml` | Sanitizes inputs, validates and installs the candidate `.tgz` with `--ignore-scripts --legacy-peer-deps` in an isolated VM, builds `/<subpath>/`, and writes `build-info.json`. |
 | `assemble-preview-pages.sh` | `preview-and-e2e.yml` | Builds `/master/` on a clean VM without the candidate `.tgz`, rejects symlinks in `candidate-dist`, and assembles `pages-site/`. |
 | `wait-for-preview.sh` | `preview-and-e2e.yml` | Polls `<preview>/build-info.json` until the new `buildStamp` is live on GitHub Pages before running E2E. |
-| `sync-package.sh` | `sync-package.yml` | Sanitizes semver, waits for npm propagation, installs `ngx-mat-select-search@^<version>`, builds, runs Playwright E2E, and emits sanitized `version` output. |
+| `sync-package.sh` | `sync-package.yml` | Sanitizes semver, waits for npm propagation, installs `ngx-mat-select-search@^<version>` with `--ignore-scripts`, verifies exact resolved version, builds, runs Playwright E2E, and emits sanitized `version` output. |
+| `apply-sync-manifests.mjs` | `sync-package.yml` | Validates downloaded `package.json` and `package-lock.json` (regular non-symlink JSON matching expected semver) and applies them cleanly in `open-pr` without executing npm. |
+| `apply-sync-manifests.test.mjs` | `ci.yml` (`node --test`) | Positive and adversarial test suite verifying `apply-sync-manifests.mjs`. |
