@@ -19,6 +19,7 @@
 # - `deploy-preview` executes zero repository code and shares the `pages-deploy`
 #   concurrency lock with `ci.yml`.
 name: Preview & E2E (Candidate Library)
+run-name: "Preview & E2E (${{ inputs.subpath || 'prerelease' }} @ ${{ inputs.expected_sha || inputs.lib_ref }})"
 
 on:
   workflow_dispatch:
