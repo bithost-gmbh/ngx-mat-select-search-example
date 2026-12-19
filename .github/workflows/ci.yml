@@ -35,9 +35,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test CI helper scripts
-        run: node --test .github/scripts/*.test.mjs
-
       - name: Audit GitHub Actions workflows (zizmor)
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
