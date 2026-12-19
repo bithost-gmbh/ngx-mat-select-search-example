@@ -32,7 +32,7 @@
     "@angular/compiler-cli": "^22.3.4",
     "@angular/language-service": "^22.3.4",
     "@playwright/test": "^1.66.1",
-    "@types/node": "^22.19.21",
+    "@types/node": "^26.6.12",
     "typescript": "6.0.3"
   }
 }
