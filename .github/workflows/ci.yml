@@ -35,6 +35,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test CI sanitization helpers
+        run: node --test .github/scripts/sanitize.test.mjs
+
       - name: Build production app
         run: npm run build
 

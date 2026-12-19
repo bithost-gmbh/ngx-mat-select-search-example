@@ -14,43 +14,71 @@
 #   GITHUB_OUTPUT          - Path to GitHub Actions step output file
 set -euo pipefail
 
-TGZ_DIR="${TGZ_DIR:?TGZ_DIR must be set}"
-SUBPATH="${INPUT_SUBPATH:-prerelease}"
-DEPLOY_PAGES="${INPUT_DEPLOY_PAGES:-true}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/sanitize.sh
+source "${SCRIPT_DIR}/sanitize.sh"
 
-if ! [[ "$SUBPATH" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$SUBPATH" = "master" ]; then
-  echo "::error::Invalid subpath '${SUBPATH}'. Use lowercase alphanumeric/hyphen/underscore and not 'master'."
-  exit 1
+TGZ_DIR="$(sanitize_path "${TGZ_DIR:?TGZ_DIR must be set}" "TGZ_DIR")"
+SUBPATH="$(sanitize_subpath "${INPUT_SUBPATH:-prerelease}" "INPUT_SUBPATH")"
+DEPLOY_PAGES="$(sanitize_bool "${INPUT_DEPLOY_PAGES:-true}" "INPUT_DEPLOY_PAGES")"
+
+LIB_REF_CLEAN=""
+if [ -n "${INPUT_LIB_REF:-}" ]; then
+  LIB_REF_CLEAN="$(sanitize_git_ref "$INPUT_LIB_REF" "INPUT_LIB_REF")"
 fi
 
-TGZ="$(find "$TGZ_DIR" -maxdepth 1 -name '*.tgz' | head -n 1)"
-if [ -z "$TGZ" ] || [ ! -f "$TGZ" ]; then
+EXPECTED_VERSION_CLEAN=""
+if [ -n "${INPUT_EXPECTED_VERSION:-}" ]; then
+  EXPECTED_VERSION_CLEAN="$(sanitize_semver "$INPUT_EXPECTED_VERSION" "INPUT_EXPECTED_VERSION")"
+fi
+
+OUTPUT_FILE=""
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  OUTPUT_FILE="$(sanitize_path "$GITHUB_OUTPUT" "GITHUB_OUTPUT")"
+fi
+
+RAW_TGZ="$(find "$TGZ_DIR" -maxdepth 1 -name '*.tgz' | head -n 1)"
+if [ -z "$RAW_TGZ" ]; then
   echo "::error::No candidate tarball found in ${TGZ_DIR}"
   exit 1
 fi
+TGZ="$(sanitize_tarball_name "$RAW_TGZ" "TGZ")"
+if [ ! -f "$TGZ" ]; then
+  echo "::error::Candidate tarball not found: ${TGZ}"
+  exit 1
+fi
 
-PACK_VERSION="$(TGZ_PATH="$TGZ" EXPECTED_VERSION="${INPUT_EXPECTED_VERSION:-}" node .github/scripts/verify-tarball-safe.mjs)"
+RAW_PACK_VERSION="$(TGZ_PATH="$TGZ" EXPECTED_VERSION="$EXPECTED_VERSION_CLEAN" node -- "${SCRIPT_DIR}/verify-tarball-safe.mjs")"
+PACK_VERSION="$(sanitize_semver "$RAW_PACK_VERSION" "PACK_VERSION")"
 echo "Verified candidate tarball: ngx-mat-select-search@${PACK_VERSION} (${TGZ})"
 
 npm ci
-npm install --no-save --ignore-scripts "$TGZ"
+npm install --no-save --ignore-scripts -- "$TGZ"
 
 if [ "$DEPLOY_PAGES" = "true" ]; then
   npm run build -- --base-href="/ngx-mat-select-search-example/${SUBPATH}/"
-  BUILD_STAMP="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-  BUILD_STAMP="$BUILD_STAMP" SUBPATH="$SUBPATH" PACK_VERSION="$PACK_VERSION" node -e "
+  RUN_ID="$(sanitize_digits "${GITHUB_RUN_ID:?GITHUB_RUN_ID must be set}" "GITHUB_RUN_ID" 1 20 true)"
+  RUN_ATTEMPT="$(sanitize_digits "${GITHUB_RUN_ATTEMPT:?GITHUB_RUN_ATTEMPT must be set}" "GITHUB_RUN_ATTEMPT" 1 10 true)"
+  BUILD_STAMP="$(sanitize_build_stamp "${RUN_ID}-${RUN_ATTEMPT}" "BUILD_STAMP")"
+  LIB_REF="$LIB_REF_CLEAN" BUILD_STAMP="$BUILD_STAMP" SUBPATH="$SUBPATH" PACK_VERSION="$PACK_VERSION" node -e "
     const fs = require('node:fs');
     fs.writeFileSync('dist/browser/build-info.json', JSON.stringify({
-      libRef: process.env.INPUT_LIB_REF || '',
+      libRef: process.env.LIB_REF || '',
       version: process.env.PACK_VERSION,
       subpath: process.env.SUBPATH,
       buildStamp: process.env.BUILD_STAMP,
     }) + '\n');
   "
-  echo "build_stamp=${BUILD_STAMP}" >> "$GITHUB_OUTPUT"
+  if [ -n "$OUTPUT_FILE" ]; then
+    echo "build_stamp=${BUILD_STAMP}" >> "$OUTPUT_FILE"
+  fi
 else
   npm run build
 fi
 
-echo "subpath=${SUBPATH}" >> "$GITHUB_OUTPUT"
-echo "expected_version=${PACK_VERSION}" >> "$GITHUB_OUTPUT"
+if [ -n "$OUTPUT_FILE" ]; then
+  {
+    echo "subpath=${SUBPATH}"
+    echo "expected_version=${PACK_VERSION}"
+  } >> "$OUTPUT_FILE"
+fi
